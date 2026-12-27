@@ -1,0 +1,13 @@
+{
+  "name": "tool-call-log",
+  "owner": {
+    "name": "hanpeng-bj"
+  },
+  "plugins": [
+    {
+      "name": "tool-call-log",
+      "source": "./",
+      "description": "每轮工具调用落盘日志 + 提示符上方实时调用面板，供事后复盘"
+    }
+  ]
+}

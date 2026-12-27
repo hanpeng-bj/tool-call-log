@@ -1,0 +1,5 @@
+# 引擎加载 mod 时自动生成的类型文件（本机编辑用，使用者不需要）
+.claude-plugin/types/
+
+# 本机 tsc 配置（extends 上一行的引擎生成 tsconfig，发布仓库中是断链文件）
+/tsconfig.json
