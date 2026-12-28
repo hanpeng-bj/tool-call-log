@@ -1,6 +1,6 @@
 {
   "name": "tool-call-log",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "types": "./types/index.d.ts",
   "description": "每轮结束时把本轮工具调用（名称、输入、输出）追加到 ~/.claude/tool-calls.log 供事后复盘"
