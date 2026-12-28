@@ -48,6 +48,14 @@ let pending: PendingRecord[] = []
 const calls = atom({ plugin: 'tool-call-log', key: 'calls' } as const, [] as CallLine[])
 const written = atom({ plugin: 'tool-call-log', key: 'written' } as const, null as number | null)
 const collapsed = atom({ plugin: 'tool-call-log', key: 'collapsed' } as const, false)
+// 展开态滚动跟尾状态：false=跟尾（新调用自动滚到底）；true=用户翻历史中（钉住）
+const scrollPinned = atom({ plugin: 'tool-call-log', key: 'scrollPinned' } as const, false)
+
+// band 的 requestId：render hook 里记下，tool.call 跟尾时 $.ui.scroll 需要
+let bandRequestId: string | undefined
+
+// 跟尾滚动的延迟定时器：新的调用到来会取消上一个，prompt.submit 也会取消
+let followTimer: { cancel: () => void } | undefined
 
 const OUTPUT_LIMIT = 500
 const INPUT_LIMIT = 2000
@@ -73,6 +81,9 @@ const SUMMARY_KEYS = [
 const KEY_LABELS: Record<string, string> = { file_path: 'file', notebook_path: 'notebook' }
 
 const SUMMARY_MAX = 60
+
+// 明细超过这么多条才显示「滚轮翻看」提示（窗口由引擎滚动承载，行数不限）
+const VISIBLE_LIMIT = 3
 
 // 常见密钥格式打码（与本机 protect-sensitive 钩子同思路）
 const SECRET_PATTERNS: readonly (readonly [RegExp, string])[] = [
@@ -445,6 +456,10 @@ export const register: Register = on => {
     }
     await update($, calls, () => [])
     await update($, written, () => null)
+    await update($, scrollPinned, () => false)
+    // 取消上一轮残留的跟尾定时器，避免对空面板发滚动
+    followTimer?.cancel()
+    followTimer = undefined
     return ran
   }).catch(($, e, next) => next(e))
 
@@ -460,6 +475,29 @@ export const register: Register = on => {
         text: clip(redact(flatten(String(ran.text ?? ''))), OUTPUT_LIMIT),
       })
       await update($, calls, list => [...list, { name: e.tool, summary: summarize(input) }])
+      // 跟尾：未钉住（用户没在翻历史）时把 band 窗口滚到最新记录；延迟让树重绘
+      // 完成后再滚。定时器可取消，到点复查状态——消解「排定后用户翻历史被强行
+      // 拉回底部」的竞态
+      if (!(await read($, scrollPinned)) && bandRequestId !== undefined) {
+        const band = bandRequestId
+        followTimer?.cancel()
+        followTimer = $.clock.after(50, () => {
+          followTimer = undefined
+          void (async () => {
+            try {
+              // 复查：期间用户可能已翻历史（钉住），或新一轮已清空列表
+              if ((await read($, scrollPinned)) || (await read($, calls)).length === 0) {
+                return
+              }
+              // 滚动目标用本插件最后一条明细的 key（而非整带 end）：band 上有
+              // 其他插件的行时，也能准确把最新记录滚进窗口
+              await $.ui.scroll({ in: band, to: { key: 'last-call' } })
+            } catch {
+              // 静默：滚动失败不影响主流程
+            }
+          })()
+        })
+      }
     }
     return ran
   }).catch(($, e, next) => next(e))
@@ -507,8 +545,24 @@ export const register: Register = on => {
     )
   }).catch(($, e, next) => next(e))
 
+  // 观察用户的 band 滚动：滚到底部（或越过）解除「钉住」，向上翻历史则钉住；
+  // 放行 next(e)，真正的滚动由引擎窗口完成（树超预算时引擎自带滚动窗口，
+  // 滚轮/方向键/点击都能滚到全部行，包括标题/总结框/HUD 行）。
+  // 只认「人」的滚动（origin=person）：其他插件的 $.ui.scroll 程序化移动
+  // 整条 band 不改钉住状态；atBottom 按整条 band 树算（引擎给的 offset/
+  // bodyRows/contentRows 是整带的），band 上只有本插件行时精确，有别的
+  // 插件行时是近似
+  on('ui.scroll', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.origin.kind === 'person') {
+      const atBottom = e.offset + e.bodyRows >= e.contentRows
+      await update($, scrollPinned, () => !atBottom)
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   // 主显示：日志面板（可折叠）+ 总结框 + 常驻 HUD 开关行
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    bandRequestId = e.requestId // 记下 band id，tool.call 跟尾滚动用
     const list = await read($, calls)
     const ok = await read($, written)
     const isCollapsed = await read($, collapsed)
@@ -580,8 +634,11 @@ export const register: Register = on => {
               ▣ 工具调用日志
             </Text>
           </Box>
+          {list.length > VISIBLE_LIMIT && (
+            <Text dimColor>… 共 {list.length} 条（滚轮翻看全部）</Text>
+          )}
           {list.map((call, i) => (
-            <Box key={String(i)} gap="sm">
+            <Box key={i === list.length - 1 ? 'last-call' : String(i)} gap="sm">
               <Text color="green">&gt;</Text>
               <Text color="green">{call.name}</Text>
               <Text dimColor>{call.summary}</Text>

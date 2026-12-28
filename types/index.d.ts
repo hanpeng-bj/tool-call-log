@@ -7,6 +7,8 @@ declare module 'claude-code' {
       written: number | null
       /** 横幅是否折叠：true 时只显示总结行，false 显示完整面板 */
       collapsed: boolean
+      /** 横幅展开态是否「钉住」：true=用户在翻历史（不自动跟尾）；滚回底部自动解除 */
+      scrollPinned: boolean
     }
   }
 }
